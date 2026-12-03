@@ -461,9 +461,9 @@ let run_eval_episode ~use_rl ?ag ~n_planes ~radius ~r_collision ~warmup ~duratio
     if use_rl then
       match ag with
       | Some a -> step_rl ~constant_n:true ~training:false ~eps:0. a det t dt !now
-      | None -> step_baseline ~constant_n:true t dt !now
+      | None -> ignore (step_baseline ~constant_n:true t dt !now)
     else
-      step_baseline ~constant_n:true t dt !now
+      ignore (step_baseline ~constant_n:true t dt !now)
   in
   let w_steps = int_of_float (warmup /. dt) in
   for _ = 1 to w_steps do
