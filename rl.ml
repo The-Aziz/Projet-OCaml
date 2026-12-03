@@ -5,8 +5,8 @@ open Traffic
    des avions lorsqu'un conflit est detecte par [Traffic.conflits_de]. *)
 
 let state_dim = 10
-let hidden1 = 64
-let hidden2 = 64
+let hidden1 = 32
+let hidden2 = 32
 let num_actions = 3
 let horizon_detection = 120.
 
@@ -278,7 +278,7 @@ type agent = {
   mutable train_steps : int;
 }
 
-let create_agent ?(replay_cap = 50000) ?(gamma = 0.99) ?(lr = 1e-3) () =
+let create_agent ?(replay_cap = 20000) ?(gamma = 0.99) ?(lr = 1e-3) () =
   let online = create_mlp () in
   let target = copy_mlp online in
   {
@@ -350,7 +350,7 @@ let train_batch ag ~batch_size =
     adam_step_layer ag.online.l2 ag.g2 ~lr:ag.lr ~inv_batch ~b1_corr ~b2_corr;
     adam_step_layer ag.online.l3 ag.g3 ~lr:ag.lr ~inv_batch ~b1_corr ~b2_corr;
     ag.train_steps <- ag.train_steps + 1;
-    if ag.train_steps mod 200 = 0 then sync_target ag.target ag.online;
+    if ag.train_steps mod 100 = 0 then sync_target ag.target ag.online;
     !total_loss *. inv_batch
   end
 
@@ -414,8 +414,8 @@ let step_rl ?(constant_n = false) ?(training = false) ?(eps = 0.)
       !acted
   end
 
-(* Entrainement sur plusieurs densites d'avions *)
-let train_agent ?(episodes = 300) ?(episode_duration = 1200.) ?(dt = 1.)
+(* Entrainement leger (CPU) sur plusieurs densites d'avions *)
+let train_agent ?(episodes = 100) ?(episode_duration = 800.) ?(dt = 2.)
     ?(radius = 50.) ?(r_collision = 3.) ?(weights_path = "weights.dat") () =
   let ag = create_agent () in
   let densities = [|5; 10; 15; 20; 25; 30; 40|] in
@@ -434,8 +434,8 @@ let train_agent ?(episodes = 300) ?(episode_duration = 1200.) ?(dt = 1.)
       step_rl ~constant_n:true ~training:true ~eps ag det t dt !now;
       now := !now +. dt;
       incr total_steps;
-      if !total_steps mod 4 = 0 && ag.replay.size >= 512 then begin
-        let l = train_batch ag ~batch_size:64 in
+      if !total_steps mod 8 = 0 && ag.replay.size >= 256 then begin
+        let l = train_batch ag ~batch_size:32 in
         loss_sum := !loss_sum +. l;
         incr loss_cnt
       end
@@ -481,7 +481,7 @@ let run_eval_episode ~use_rl ?ag ~n_planes ~radius ~r_collision ~warmup ~duratio
   done;
   (t.nb_conflits, temps_moyen_secteur t, t.nb_avions_sortis)
 
-let evaluate_suite ?(seeds = 5) ?(warmup = 300.) ?(duration = 1800.) ?(dt = 1.)
+let evaluate_suite ?(seeds = 3) ?(warmup = 200.) ?(duration = 1000.) ?(dt = 2.)
     ?(radius = 50.) ?(r_collision = 3.) ?(weights_path = "weights.dat")
     ?(csv_path = "results.csv") () =
   let ag =

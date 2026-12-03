@@ -40,14 +40,14 @@ let () =
   if argc > 1 then
     match Sys.argv.(1) with
     | "--train" ->
-        let episodes = if argc > 2 then int_of_string Sys.argv.(2) else 300 in
+        let episodes = if argc > 2 then int_of_string Sys.argv.(2) else 100 in
         let r_col = if argc > 3 then float_of_string Sys.argv.(3) else 3. in
         ignore (Rl.train_agent ~episodes ~r_collision:r_col ~weights_path:weights_file ())
     | "--eval" ->
         let r_col = if argc > 2 then float_of_string Sys.argv.(2) else 3. in
         Rl.evaluate_suite ~r_collision:r_col ~weights_path:weights_file ()
     | "--all" ->
-        let episodes = if argc > 2 then int_of_string Sys.argv.(2) else 300 in
+        let episodes = if argc > 2 then int_of_string Sys.argv.(2) else 100 in
         let r_col = if argc > 3 then float_of_string Sys.argv.(3) else 3. in
         ignore (Rl.train_agent ~episodes ~r_collision:r_col ~weights_path:weights_file ());
         Rl.evaluate_suite ~r_collision:r_col ~weights_path:weights_file ()
