@@ -10,20 +10,46 @@ type traffic = {
   max_avions : int;
   rayon : float;
   lambda : float;
-  mutable nb_avions : int; 
+  mutable nb_avions : int;
   mutable id_counter : int;
+  mutable rayon_collision : float;
+  mutable nb_conflits : int;
+  conflits_actifs : (int * int, unit) Hashtbl.t;
+  mutable temps_total_vol : float;
+  mutable nb_avions_sortis : int;
 }
 
 (* Création d'une instance de traffic *)
 (* id = -1  équivalent à un avion non initialisé *)
-let create_traffic max_avions rayon lambda = {
+let create_traffic ?(r_collision = !rayon_collision) max_avions rayon lambda = {
   avions = Array.init max_avions (fun _ -> avion_vide);
   max_avions;
   rayon;
   lambda;
   nb_avions = 0;
   id_counter = 0;
+  rayon_collision = r_collision;
+  nb_conflits = 0;
+  conflits_actifs = Hashtbl.create 64;
+  temps_total_vol = 0.;
+  nb_avions_sortis = 0;
 }
+
+let set_traffic_collision_radius (t : traffic) r =
+  t.rayon_collision <- Float.max 0.1 r
+
+let temps_moyen_secteur (t : traffic) =
+  if t.nb_avions_sortis = 0 then 0.
+  else t.temps_total_vol /. float t.nb_avions_sortis
+
+let find_avion_opt (t : traffic) id =
+  let n = Array.length t.avions in
+  let rec aux i =
+    if i >= n then None
+    else if t.avions.(i).id = id then Some t.avions.(i)
+    else aux (i + 1)
+  in
+  aux 0
 
 (*génération du trafic suivant le processus de Poisson*)
 
@@ -45,41 +71,118 @@ let emplacement_libre (t : traffic) =
   in
   aux 0
 
-let generate_plane (t : traffic) =
+let point_entree_valide (t : traffic) p =
+  let min_d = 2. *. t.rayon_collision in
+  let ok = ref true in
+  Array.iter (fun a ->
+    if a.id <> -1 && dist a.pos p < min_d then ok := false) t.avions;
+  !ok
+
+let generate_plane_at (t : traffic) now =
   match emplacement_libre t with
   | None -> ()  (* Pas d'emplacement libre *)
   | Some index ->
       let id = t.id_counter in
-      let speed = Random.float 200. +. 100. in 
-      let cap = Random.float (2. *. pi) -. pi in       
-      let angleinit = Random.float (2. *. pi) in
-      let anglefinal = Random.float (2. *. pi) in
-      let pos = polaire t.rayon angleinit in
+      let speed = Random.float 200. +. 100. in
+      let rec choisir_entree essais =
+        let ang = Random.float (2. *. pi) in
+        let p = polaire t.rayon ang in
+        if essais <= 0 || point_entree_valide t p then (ang, p)
+        else choisir_entree (essais - 1)
+      in
+      let (angleinit, pos) = choisir_entree 20 in
+      (* cible de sortie sur l'autre partie du cercle (au moins 60 deg d'ecart) *)
+      let anglefinal = angleinit +. (pi /. 3.) +. Random.float (4. *. pi /. 3.) in
       let target = polaire t.rayon anglefinal in
-      let new_plane = { id; speed; cap; target; pos } in
+      let cap = angle (target -| pos) in
+      let new_plane = { id; speed; cap; target; pos; t_entree = now } in
       t.avions.(index) <- new_plane;
       t.nb_avions <- t.nb_avions + 1;
       t.id_counter <- t.id_counter + 1
 
+let generate_plane (t : traffic) = generate_plane_at t 0.
 
-let generate_traffic (t :traffic) dt = (*génération du trafic suivant le processus de Poisson*)
+let generate_traffic_at (t : traffic) dt now = (*génération du trafic suivant le processus de Poisson*)
   let n = knuth_poisson (t.lambda *. dt) in
   for _ = 1 to n do
-    generate_plane t
+    generate_plane_at t now
   done
 
+let generate_traffic (t : traffic) dt = generate_traffic_at t dt 0.
+
+(* maintient exactement [t.max_avions] avions dans le secteur (utile pour les benchmarks) *)
+let fill_traffic_at (t : traffic) now =
+  while t.nb_avions < t.max_avions do
+    generate_plane_at t now
+  done
 
 let a_quitte_secteur (t : traffic) a =
-  norme a.pos >= t.rayon && dot a.pos (polaire 1. a.cap) > 0.
+  dist a.pos a.target <= tolerance_sortie
+  || (norme a.pos >= t.rayon && dot a.pos (polaire 1. a.cap) > 0.)
 
-let step_traffic (t : traffic) dt =
+(* Met a jour les conflits realises (distance < t.rayon_collision).
+   Retourne la liste des nouveaux couples (id1, id2) qui viennent d'entrer en conflit. *)
+let maj_collisions (t : traffic) =
+  let vivants = Hashtbl.create 64 in
+  Array.iter (fun a -> if a.id <> -1 then Hashtbl.replace vivants a.id a) t.avions;
+  (* purge des couples qui ne sont plus actifs ou qui se sont separes *)
+  let a_supprimer =
+    Hashtbl.fold (fun (i, j) () acc ->
+      match (Hashtbl.find_opt vivants i, Hashtbl.find_opt vivants j) with
+      | Some ai, Some aj when dist ai.pos aj.pos < t.rayon_collision -> acc
+      | _ -> (i, j) :: acc) t.conflits_actifs [] in
+  List.iter (Hashtbl.remove t.conflits_actifs) a_supprimer;
+  (* detection des nouveaux episodes de conflit *)
+  let nouveaux = ref [] in
+  let n = Array.length t.avions in
+  for i = 0 to n - 2 do
+    let ai = t.avions.(i) in
+    if ai.id <> -1 then
+      for j = i + 1 to n - 1 do
+        let aj = t.avions.(j) in
+        if aj.id <> -1 && dist ai.pos aj.pos < t.rayon_collision then begin
+          let k = if ai.id < aj.id then (ai.id, aj.id) else (aj.id, ai.id) in
+          if not (Hashtbl.mem t.conflits_actifs k) then begin
+            Hashtbl.add t.conflits_actifs k ();
+            t.nb_conflits <- t.nb_conflits + 1;
+            nouveaux := k :: !nouveaux
+          end
+        end
+      done
+  done;
+  !nouveaux
+
+let purge_collisions_avion (t : traffic) id =
+  let a_supprimer =
+    Hashtbl.fold (fun (i, j) () acc ->
+      if i = id || j = id then (i, j) :: acc else acc) t.conflits_actifs [] in
+  List.iter (Hashtbl.remove t.conflits_actifs) a_supprimer
+
+(* Avance tous les avions, detecte les conflits realises, retire ceux qui sortent,
+   puis genere de nouveaux avions. Retourne la liste des nouveaux conflits. *)
+let step_traffic_at ?(constant_n = false) (t : traffic) dt now =
   Array.iter (fun a -> if a.id <> -1 then advance a dt) t.avions;
+  let nouveaux_conflits = maj_collisions t in
+  let t_sortie = now +. dt in
   Array.iteri (fun i a ->
     if a.id <> -1 && a_quitte_secteur t a then begin
+      t.temps_total_vol <- t.temps_total_vol +. (t_sortie -. a.t_entree);
+      t.nb_avions_sortis <- t.nb_avions_sortis + 1;
+      purge_collisions_avion t a.id;
       t.avions.(i) <- avion_vide;
       t.nb_avions <- t.nb_avions - 1
     end) t.avions;
-  generate_traffic t dt
+  if constant_n then fill_traffic_at t t_sortie
+  else generate_traffic_at t dt t_sortie;
+  nouveaux_conflits
+
+let step_traffic (t : traffic) dt =
+  ignore (step_traffic_at t dt 0.)
+
+(* Etape baseline : chaque avion suit simplement sa cible sans tenir compte des autres *)
+let step_baseline ?(constant_n = false) (t : traffic) dt now =
+  Array.iter (fun a -> if a.id <> -1 then steer_to_target a dt) t.avions;
+  step_traffic_at ~constant_n t dt now
  
 (*algorithme détection de conflits*)
 

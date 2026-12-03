@@ -19,12 +19,25 @@ let angle a = atan2 a.y a.x
 (*            avion              *)
 (*********************************)
 
-(*speed en noeuds, cap en radians, target en coordonnées cartésiennes, pos en coordonnées cartésiennes *)
-type avion ={mutable id:int; mutable speed:float; mutable cap: float; mutable target: vec; mutable pos: vec}
+(*speed en noeuds, cap en radians, target en coordonnées cartésiennes, pos en coordonnées cartésiennes, t_entree en s *)
+type avion = {
+  mutable id : int;
+  mutable speed : float;
+  mutable cap : float;
+  mutable target : vec;
+  mutable pos : vec;
+  mutable t_entree : float;
+}
 
-let avion_vide = {id= -1; speed=0.; cap=0.; target={x=0.; y=0.}; pos={x=0.; y=0.}}
+let avion_vide = {
+  id = -1; speed = 0.; cap = 0.;
+  target = {x = 0.; y = 0.}; pos = {x = 0.; y = 0.};
+  t_entree = 0.;
+}
 
-let separation = 5.                  (* norme de separation horizontale (NM) *)
+let separation = 5.                  (* norme de separation horizontale pour la prediction (NM) *)
+let rayon_collision = ref 3.         (* distance de conflit / collision realisee (NM), mutable *)
+let set_rayon_collision r = rayon_collision := Float.max 0.1 r
 let taux_virage = 3. *. pi /. 180.   (* virage au taux standard : 3 deg/s *)
 let kt = 1. /. 3600.                 (* 1 noeud en NM/s *)
 let tolerance_sortie = 1.            (* sortie atteinte a moins de 1 NM *)
@@ -37,7 +50,8 @@ let normalise t =
     (if u < 0. then u +. 2. *. pi else u) -. pi
 (*generate*)
 
-let generate_avion id speed cap target pos = {id; speed; cap; target; pos}
+let generate_avion id speed cap target pos t_entree =
+  {id; speed; cap; target; pos; t_entree}
 
 (**** mouvement/ update avion ****)
 
@@ -48,9 +62,14 @@ let update_speed avion new_speed = avion.speed <- new_speed
 let turn avion dt new_cap =
   let delta = normalise (new_cap -. avion.cap) in
   let delta_max = taux_virage *. dt in
-  if delta > delta_max then avion.cap <- avion.cap +. delta_max
-  else if delta < -.delta_max then avion.cap <- avion.cap -. delta_max
-  else avion.cap <- new_cap
+  if delta > delta_max then avion.cap <- normalise (avion.cap +. delta_max)
+  else if delta < -.delta_max then avion.cap <- normalise (avion.cap -. delta_max)
+  else avion.cap <- normalise new_cap
+
+(* oriente l'avion vers sa cible dans la limite du taux de virage *)
+let steer_to_target avion dt =
+  let cap_cible = angle (avion.target -| avion.pos) in
+  turn avion dt cap_cible
 
 (*advance*)
 
