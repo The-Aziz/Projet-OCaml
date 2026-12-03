@@ -184,7 +184,7 @@ let adam_step_layer l g ~lr ~inv_batch ~b1_corr ~b2_corr =
     l.vb.(j) <- beta2 *. l.vb.(j) +. (1. -. beta2) *. gb *. gb;
     let mhat = l.mb.(j) /. b1_corr and vhat = l.vb.(j) /. b2_corr in
     l.b.(j) <- l.b.(j) -. lr *. mhat /. (sqrt vhat +. eps);
-    let gwj = l.gw.(j) and wj = l.w.(j)
+    let gwj = g.gw.(j) and wj = l.w.(j)
     and mwj = l.mw.(j) and vwj = l.vw.(j) in
     for i = 0 to l.in_d - 1 do
       let gw = clip_grad (gwj.(i) *. inv_batch) in
